@@ -1,6 +1,6 @@
 // 工作台页面里的 /web、/audio、/phrases、/api/tts 都从私有仓库（或这台设备的缓存）取。
 importScripts("./lib.js");
-const SHELL = "eng-shell-25c25fb0a7", FILES = ["./", "./boot.js", "./lib.js", "./worker.mjs", "./pyodide/pyodide.mjs", "./pyodide/pyodide.asm.mjs", "./pyodide/pyodide.asm.wasm", "./pyodide/python_stdlib.zip", "./pyodide/pyodide-lock.json", "./pyodide/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl"];
+const SHELL = "eng-shell-a096f59e8a", FILES = ["./", "./boot.js", "./lib.js", "./worker.mjs", "./pyodide/pyodide.mjs", "./pyodide/pyodide.asm.mjs", "./pyodide/pyodide.asm.wasm", "./pyodide/python_stdlib.zip", "./pyodide/pyodide-lock.json", "./pyodide/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl"];
 const TYPE = { js: "text/javascript", css: "text/css", html: "text/html", m4a: "audio/mp4", mp3: "audio/mpeg", svg: "image/svg+xml", png: "image/png", woff2: "font/woff2", json: "application/json" };
 const typeOf = (p) => (TYPE[p.split(".").pop()] || "application/octet-stream");
 self.addEventListener("install", (e) => e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())));

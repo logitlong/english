@@ -43,7 +43,7 @@ async function start() {
       await kv.set("web", m.bundles.web.sha);
     }
     await backend(); prune(m).catch(() => {});
-    show("好了", 100); mount(web["/web/index.html"]);
+    show("好了", 100); ahead(location.hash); mount(web["/web/index.html"]);
   } catch (e) { console.error(e); e.kind === "token" ? form(e.message) : fail(e.message); }
 }
 function fail(msg) { box.innerHTML = `<h1>没能打开</h1><p class="err">${esc(msg)}</p><button>再试一次</button>`; box.querySelector("button").onclick = () => location.reload(); }
@@ -69,8 +69,15 @@ window.fetch = async (input, init = {}) => {
   if (u.origin !== location.origin || !u.pathname.startsWith("/api/") || u.pathname === "/api/tts") return real(input, init);
   const no = (s, d) => new Response(JSON.stringify({ detail: d }), { status: s, headers: { "Content-Type": "application/json" } });
   if (init.body instanceof FormData) return no(503, u.pathname === "/api/stt" ? "手机版没有语音识别，点「打字」来答" : "这个功能要在电脑上用");
-  return new Promise((ok) => { const id = ++n; wait.set(id, ok); w.postMessage({ t: "api", id, method: init.method || "GET", url: u.pathname + u.search, body: init.body }); });
+  return new Promise((ok) => { if (/section/.test(u.pathname)) ahead(u.pathname + u.search); const id = ++n; wait.set(id, ok); w.postMessage({ t: "api", id, method: init.method || "GET", url: u.pathname + u.search, body: init.body }); });
 };
+// 打开哪一段，就先把那一段的录音取下来：手机上点播放时录音已经在，不会因为等太久被浏览器拦住
+async function ahead(text) {
+  const m = /(\d+-\d)(?:\/s?(\d))?/.exec(decodeURIComponent(text)); if (!m || !/intensive|exam\/(mock|practice)|retell|listen/.test(text)) return;
+  const man = await manifest().catch(() => null); if (!man) return;
+  for (const n of m[2] ? [m[2]] : [1, 2, 3, 4]) { const x = man.media[`/audio/${m[1]}/audio/s${n}.m4a`]; if (x) await blob(x[0], "audio/mp4").catch(() => {}); }
+}
+addEventListener("hashchange", () => ahead(location.hash));
 ENG.syncNow = () => w?.postMessage({ t: "sync" });
 document.addEventListener("visibilitychange", () => ENG.syncNow()); addEventListener("online", () => ENG.syncNow());
 

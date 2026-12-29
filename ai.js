@@ -5,7 +5,7 @@
   const PRESETS = [
     { id: "gemini", name: "Gemini（推荐）", base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-helium", more: ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-4-neon"], fmt: "schema", think: (e) => ({ reasoning_effort: e }), stt: "gemini", sttModel: "gemini-transcribe-1", key: "https://aistudio.google.com/apikey", note: "一个密钥，点评和语音识别都能用，有免费额度。用免费额度时，发出去的内容，包括你说话的录音，会被 Google 用来改进产品。" },
     { id: "openai", name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-6-luna", more: ["gpt-6.1-terra", "gpt-6.2-sol"], fmt: "schema", think: (e) => ({ reasoning_effort: e }), stt: "form", sttModel: "gpt-transcribe", sttMore: ["whisper-1"], key: "https://platform.openai.com/api-keys", note: "点评和语音识别都能用。要先在 API 后台充值。" },
-    { id: "groq", name: "Groq", base: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", more: ["openai/gpt-oss-20b"], fmt: "schema", think: (e) => ({ reasoning_effort: e }), stt: "form", sttModel: "whisper-large-v3-turbo", sttMore: ["whisper-large-v3"], key: "https://console.groq.com/keys", note: "点评和语音识别都能用，很快。" },
+    { id: "grok", name: "Grok（xAI）", base: "https://api.grok.com/v1", model: "grok-4.7", more: ["grok-4.3"], fmt: "schema", think: (e) => ({ reasoning_effort: e }), stt: "xai", sttModel: "grok-voice-transcribe-2.0", key: "https://console.x.ai/team/default/api-keys", note: "点评和语音识别都能用。要先在 API 后台充值，和 X、SuperGrok 的会员不是一回事。" },
     { id: "openrouter", name: "OpenRouter", base: "https://openrouter.ai/api/v1", model: "google/gemini-helium", more: ["anthropic/claude-sonnet-5.6", "openai/gpt-6-luna", "deepseek/deepseek-v4.1-flash"], fmt: "schema", think: (e) => ({ reasoning: { effort: e } }), stt: "json", sttModel: "openai/whisper-1", sttMore: ["openai/gpt-transcribe"], key: "https://openrouter.ai/settings/keys", note: "一个密钥能换用很多家的模型，点评和语音识别都能用。要先充值。" },
     { id: "qwen", name: "通义千问（阿里云百炼）", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen3.8-flash", more: ["qwen4-max", "qwen3.7-plus"], fmt: "object", think: (e) => ({ enable_thinking: e !== "low" }), stt: "dashscope", sttModel: "qwen-audio-3.1-asr-flash", key: "https://bailian.console.aliyun.com/", note: "点评和语音识别都能用。百炼现在给每个业务空间一个单独的地址，如果测试不通过，把下面的地址换成你控制台里写的那个。" },
     { id: "anthropic", name: "Claude", kind: "anthropic", base: "https://api.anthropic.com/v1", model: "claude-sonnet-5-6", more: ["claude-haiku-5-5", "claude-opus-5-6"], key: "https://platform.claude.com/settings/keys", note: "只能点评，不能识别语音。要先在 API 后台充值。" },
@@ -14,7 +14,12 @@
     { id: "custom", name: "自定义", base: "", model: "", fmt: "schema", think: () => ({}), stt: "form", sttModel: "", note: "填和 OpenAI 格式一样的接口。有的公司不让网页直接调用，测试不通过就是用不了，比如智谱。" },
   ];
   const find = (id) => PRESETS.find((p) => p.id === id);
-  const load = async () => (await kv.get("ai")) || { use: "gemini", sttUse: "", p: {} };
+  const load = async () => { // 列表里已经去掉的那一家：换回默认，它的密钥也不留
+    const c = { use: "gemini", sttUse: "", p: {}, ...(await kv.get("ai")) }, gone = Object.keys(c.p).filter((id) => !find(id));
+    if (!find(c.use)) c.use = "gemini"; if (c.sttUse && !find(c.sttUse)) c.sttUse = "";
+    if (gone.length) { gone.forEach((id) => delete c.p[id]); await kv.set("ai", c); }
+    return c;
+  };
   // 选定的一家：默认值 + 他改过的
   const pick = (c, id) => { const d = find(id), u = c.p[id] || {}; return d && { ...d, key: u.key || "", keyUrl: d.key, base: (u.base || d.base).trim().replace(/\/+$/, ""), model: u.model || d.model, sttModel: u.stt || d.sttModel || "" }; };
   const chatOf = (c) => { const p = pick(c, c.use); return p?.key && p.base && p.model ? p : null; };
@@ -108,6 +113,11 @@
     if (p.stt === "dashscope") {
       const j = await send(p, `${p.base.replace(/\/compatible-mode\/v1$/, "/api/v1")}/services/aigc/multimodal-generation/generation`, { model: p.sttModel, input: { messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: `data:audio/wav;base64,${await b64(file)}` } }] }] }, parameters: { format: "wav", sample_rate: "16000" } });
       return { text: j.output?.text ?? textOf(j.output?.choices?.[0]?.message?.content), words: [] };
+    }
+    if (p.stt === "xai") { // 文件要放在最后一项；嗯、呃也留着，照原话记
+      const f = new FormData(); f.append("model", p.sttModel); f.append("language", en ? "en" : "zh"); f.append("filler_words", "true"); f.append("file", file, "say.wav");
+      const j = await send(p, `${p.base}/stt`, f);
+      return { text: j.text || "", words: (j.words || []).map((w) => ({ w: w.text || "", s: +w.start || 0, e: +w.end || 0 })) };
     }
     const stamp = /whisper/.test(p.sttModel); let j;
     if (p.stt === "json") j = await send(p, `${p.base}/audio/transcriptions`, { model: p.sttModel, input_audio: { data: await b64(file), format: "wav" }, language: en ? "en" : "zh", ...(stamp ? { response_format: "verbose_json", timestamp_granularities: ["word"] } : {}) });

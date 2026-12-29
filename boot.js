@@ -59,7 +59,7 @@ function backend() {
       else if (d.t === "ready") ok();
       else if (d.t === "fail") no(Object.assign(new Error(d.msg), { kind: d.kind }));
       else if (d.t === "sync") { ENG.sync = d; dispatchEvent(new CustomEvent("eng-sync", { detail: d })); }
-      else if (d.t === "api") { wait.get(d.id)?.(new Response(d.body, { status: d.status, headers: { "Content-Type": "application/json" } })); wait.delete(d.id); }
+      else if (d.t === "api") { if (d.status === 200) soon(d.body); wait.get(d.id)?.(new Response(d.body, { status: d.status, headers: { "Content-Type": "application/json" } })); wait.delete(d.id); }
     };
   });
 }
@@ -75,7 +75,7 @@ window.fetch = async (input, init = {}) => {
     catch (e) { return no(503, e.message); }
   }
   if (init.body instanceof FormData) return no(503, "这个功能要在电脑上用");
-  return new Promise((ok) => { if (/section/.test(u.pathname)) ahead(u.pathname + u.search); const id = ++n; wait.set(id, ok); w.postMessage({ t: "api", id, method: init.method || "GET", url: u.pathname + u.search, body: init.body }); });
+  return new Promise((ok) => { if (/section/.test(u.pathname)) ahead(u.pathname + u.search); if (u.pathname === "/api/extensive/state") { const go = ok; ok = (r) => { r.clone().json().then((j) => j.last?.sec && ahead("listen/" + j.last.sec)).catch(() => {}); go(r); }; } const id = ++n; wait.set(id, ok); w.postMessage({ t: "api", id, method: init.method || "GET", url: u.pathname + u.search, body: init.body }); });
 };
 // 他的录音只留在这台设备，给「我说的」重放用，不进仓库；最多留最近 100 段
 async function keep(blob) {
@@ -91,6 +91,21 @@ async function ahead(text) {
   for (const n of m[2] ? [m[2]] : [1, 2, 3, 4]) { const x = man.media[`/audio/${m[1]}/audio/s${n}.m4a`]; if (x) await blob(x[0], "audio/mp4").catch(() => {}); }
 }
 addEventListener("hashchange", () => ahead(location.hash));
+ENG.ahead = (sec) => ahead("listen/" + sec);      // 泛听放着这一段，就把下一段先取好，锁屏时才接得上
+// 要练、要连着听的单词小段都很小，拿到名单就按顺序先取好，换到下一个词时不用等
+let queue = [], pumps = 0;
+function soon(body) {
+  if (!/"(word|audio|examples|zh_src)":/.test(body) || /"added":(true|false),"audio"/.test(body)) return;      // 只是看词表的不取，点了再取
+  const xs = body.match(/\/(words|phrases)\/[^"\\]+\.(m4a|mp3)/g) || []; if (!xs.length) return;
+  queue = [...new Set([...xs, ...queue])].slice(0, 600);
+  while (pumps < 4) { pumps++; pump(); }
+}
+async function pump() {
+  try {
+    const man = await manifest();
+    for (let p; (p = queue.shift());) { const x = man.media[p]; if (x) await blob(x[0], p.endsWith("mp3") ? "audio/mpeg" : "audio/mp4"); }
+  } catch { queue = []; } finally { pumps--; }
+}
 ENG.syncNow = () => w?.postMessage({ t: "sync" });
 document.addEventListener("visibilitychange", () => ENG.syncNow()); addEventListener("online", () => ENG.syncNow());
 

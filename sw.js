@@ -1,6 +1,6 @@
 // 工作台页面里的 /web、/audio、/phrases、/api/tts 都从私有仓库（或这台设备的缓存）取。
 importScripts("./lib.js");
-const SHELL = "eng-shell-a096f59e8a", FILES = ["./", "./boot.js", "./lib.js", "./worker.mjs", "./pyodide/pyodide.mjs", "./pyodide/pyodide.asm.mjs", "./pyodide/pyodide.asm.wasm", "./pyodide/python_stdlib.zip", "./pyodide/pyodide-lock.json", "./pyodide/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl"];
+const SHELL = "eng-shell-5c775cda6d", FILES = ["./", "./boot.js", "./lib.js", "./ai.js", "./worker.mjs", "./pyodide/pyodide.mjs", "./pyodide/pyodide.asm.mjs", "./pyodide/pyodide.asm.wasm", "./pyodide/python_stdlib.zip", "./pyodide/pyodide-lock.json", "./pyodide/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl"];
 const TYPE = { js: "text/javascript", css: "text/css", html: "text/html", m4a: "audio/mp4", mp3: "audio/mpeg", svg: "image/svg+xml", png: "image/png", woff2: "font/woff2", json: "application/json" };
 const typeOf = (p) => (TYPE[p.split(".").pop()] || "application/octet-stream");
 self.addEventListener("install", (e) => e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())));
@@ -38,7 +38,10 @@ self.addEventListener("fetch", (e) => {
     const q = u.searchParams, r = +(q.get("rate") || 1);     // 单词发音是提前做好的（原速）；别的没有，页面会改用手机自带的朗读
     return e.respondWith(r === 1 ? serve(e.request, `tts:${q.get("voice") || "en"}:${q.get("text")}`, "audio/mpeg") : new Response("", { status: 404 }));
   }
-  if (p.startsWith("/rec/")) return e.respondWith(new Response("", { status: 404 }));
+  if (p.startsWith("/rec/")) return e.respondWith((async () => {     // 他自己的录音，只在这台设备里
+    const x = await (await caches.open("eng-rec")).match(u.origin + p);
+    return x ? ranged(await x.blob(), e.request, x.headers.get("Content-Type")) : new Response("", { status: 404 });
+  })());
   if (p.startsWith(root)) e.respondWith((async () => {
     const c = await caches.open(SHELL);
     return (await c.match(e.request.mode === "navigate" ? new URL("./", self.location) : e.request, { ignoreSearch: true })) || fetch(e.request);

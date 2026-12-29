@@ -1,12 +1,16 @@
 // 后台：在浏览器里跑工作台自己的 Python 代码，练习记录存这台设备，再同步到私有仓库的 progress 分支。
 import "./lib.js";
+import "./ai.js";
 import { loadPyodide } from "./pyodide/pyodide.mjs";
 const { kv, gh, blob, manifest, err } = self.ENG;
-let py, call, dump, put;
+let py, call, dump, put, aiNew;
+const aiOn = async () => { self.eng_ai_on = (await self.ENG.ai.status()).chat; };
+// 后台的 Python 问 AI：密钥留在这边，Python 只拿到回答
+self.eng_ai = async (q) => { try { return JSON.stringify({ text: await self.ENG.ai.chat(JSON.parse(q)) }); } catch (e) { return JSON.stringify({ error: e.message || String(e), kind: e.kind || "" }); } };
 const say = (msg, pct) => postMessage({ t: "progress", msg, pct });
 
 async function boot() {
-  const m = await manifest();
+  const m = await manifest(); await aiOn();
   say("启动练习引擎", 35);
   const [p, app, data] = await Promise.all([loadPyodide({ indexURL: new URL("./pyodide/", self.location).href, packages: ["numpy"] }), blob(m.bundles.app.sha), blob(m.bundles.data.sha)]);
   py = p; say("整理题目", 75);
@@ -14,7 +18,7 @@ async function boot() {
   py.unpackArchive(await data.arrayBuffer(), "zip", { extractDir: "/eng/data" });
   py.runPython("import sys; sys.path[:0] = ['/eng/app/online/lib', '/eng/app', '/eng/app/online']");
   const main = py.pyimport("online_main");
-  call = main.call; dump = main.dirty; put = main.put;
+  call = main.call; dump = main.dirty; put = main.put; aiNew = main.ai_changed;
   await pull().catch(() => {});                                  // 先把别的设备上的记录拿下来；没网就用这台的
   for (const [k, v] of Object.entries((await kv.get("progress")) || {})) put(k, JSON.stringify(v));
 }
@@ -80,16 +84,16 @@ async function save() {
 
 const ready = boot().then(() => postMessage({ t: "ready" }), (e) => { console.error(e); postMessage({ t: "fail", msg: e.kind ? e.message : "练习引擎没启动：" + String(e.message || e).slice(-300), kind: e.kind || "" }); throw e; });
 ready.catch(() => {});
-let queue = Promise.resolve();
 self.onmessage = async ({ data: q }) => {
   if (q.t === "sync") return void ready.then(() => sync()).catch(() => {});
+  if (q.t === "ai") { await ready.catch(() => {}); await aiOn(); aiNew?.(); return void postMessage({ t: "api", id: q.id, status: 200, body: "{}" }); }
   if (q.t !== "api") return;
-  queue = queue.then(async () => {
+  await (async () => {     // 不排队：等 AI 的时候，别的请求照样有回应
     try {
       await ready;
       const [status, body] = (await call(q.method, q.url, q.body || "")).toJs();
       if (q.method !== "GET" || /today|next|overview|progress/.test(q.url)) await save();
       postMessage({ t: "api", id: q.id, status, body });
     } catch (e) { console.error(e); postMessage({ t: "api", id: q.id, status: 500, body: JSON.stringify({ detail: "出错了：" + String(e.message || e).trim().split("\n").pop() }) }); }
-  });
+  })();
 };

@@ -68,9 +68,22 @@ window.fetch = async (input, init = {}) => {
   const u = new URL(typeof input === "string" ? input : input.url || String(input), location.href);
   if (u.origin !== location.origin || !u.pathname.startsWith("/api/") || u.pathname === "/api/tts") return real(input, init);
   const no = (s, d) => new Response(JSON.stringify({ detail: d }), { status: s, headers: { "Content-Type": "application/json" } });
-  if (init.body instanceof FormData) return no(503, u.pathname === "/api/stt" ? "手机版没有语音识别，点「打字」来答" : "这个功能要在电脑上用");
+  if (u.pathname === "/api/stt" && init.body instanceof FormData) {
+    const f = init.body, audio = f.get("audio");
+    if (!(await ENG.ai.status()).stt) return no(503, "语音识别要先在「AI 设置」里填 API。现在可以点「打字」来答");
+    try { const [r, rec] = await Promise.all([ENG.ai.stt(audio, { lang: f.get("lang"), prompt: f.get("prompt") }), keep(audio)]); return new Response(JSON.stringify({ ...r, rec }), { headers: { "Content-Type": "application/json" } }); }
+    catch (e) { return no(503, e.message); }
+  }
+  if (init.body instanceof FormData) return no(503, "这个功能要在电脑上用");
   return new Promise((ok) => { if (/section/.test(u.pathname)) ahead(u.pathname + u.search); const id = ++n; wait.set(id, ok); w.postMessage({ t: "api", id, method: init.method || "GET", url: u.pathname + u.search, body: init.body }); });
 };
+// 他的录音只留在这台设备，给「我说的」重放用，不进仓库；最多留最近 100 段
+async function keep(blob) {
+  const rec = `phone/${Date.now()}.${blob.type.includes("mp4") ? "mp4" : "webm"}`;
+  try { const c = await caches.open("eng-rec"); await c.put(`${location.origin}/rec/${rec}`, new Response(blob, { headers: { "Content-Type": blob.type.split(";")[0] || "audio/mp4" } })); for (const r of (await c.keys()).slice(0, -100)) await c.delete(r); } catch { return ""; }
+  return rec;
+}
+ENG.aiChanged = () => new Promise((ok) => { const id = ++n; wait.set(id, ok); w.postMessage({ t: "ai", id }); });
 // 打开哪一段，就先把那一段的录音取下来：手机上点播放时录音已经在，不会因为等太久被浏览器拦住
 async function ahead(text) {
   const m = /(\d+-\d)(?:\/s?(\d))?/.exec(decodeURIComponent(text)); if (!m || !/intensive|exam\/(mock|practice)|retell|listen/.test(text)) return;
